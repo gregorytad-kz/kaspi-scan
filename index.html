@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Сканер посылок Каспи</title>
-<meta name="claude:search" content="Складской сканер для телефона: сотрудник фотографирует этикетку посылки, страница находит на фото номер заказа из 10 цифр и добавляет его в список с отметкой места. Список можно скачать файлом CSV для Excel или скопировать. Похож на инвентаризационный сканер штрихкодов.">
+<meta name="claude:search" content="Складской сканер для телефона: сотрудник фотографирует этикетку посылки, страница находит на фото номер заказа и добавляет его в список с отметкой места, затем к посылке снимаются штрихкоды товаров внутри с подсчётом штук. Список можно скачать файлом CSV для Excel или скопировать. Похож на инвентаризационный сканер штрихкодов.">
 <style>
 /* VOICE: рабочий инструмент склада — коротко, крупно, без украшений
    IDEA: планшет кладовщика с листом пересчёта
@@ -20,6 +20,7 @@ h1{font-size:24px;line-height:1.15;margin:4px 0 2px}
 .sub{color:var(--mute);font-size:14px;margin:0 0 16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
 .shot{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:100%;min-height:150px;border:0;border-radius:14px;background:var(--acc);color:var(--acc-ink);font-family:inherit;font-size:21px;font-weight:600;line-height:1.2;cursor:pointer}
+.shot{padding:12px 16px;text-align:center}
 .shot small{font-weight:400;font-size:14px;opacity:.9}
 .shot:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 #file{position:absolute;width:1px;height:1px;opacity:0}
@@ -48,6 +49,17 @@ li button{grid-row:1/3;grid-column:2;align-self:center;height:40px;padding:0 12p
 .bar .row{max-width:640px;margin:0 auto}
 .bar button{flex:1 1 120px}
 .note{font-size:13px;color:var(--mute);margin-top:10px}
+#goodsCard{margin-top:14px;border:2px solid var(--ink)}
+.gtitle{font-size:15px;margin:0 0 10px}.gtitle b{font-size:18px;font-variant-numeric:tabular-nums}
+.shot.sec{min-height:96px;font-size:18px;background:var(--ink);color:var(--bg)}
+#gfile{position:absolute;width:1px;height:1px;opacity:0}
+.goods{list-style:none;margin:10px 0 0;padding:0}
+.goods li{grid-template-columns:1fr auto auto auto;align-items:center;padding:8px 0}
+.goods li button{grid-row:auto;grid-column:auto;width:44px;height:44px;padding:0;font-size:20px}
+.goods .q{min-width:2.4em;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+.goods .bc{font-variant-numeric:tabular-nums;letter-spacing:.02em}
+#list li.act{background:light-dark(#fff3ea,#2a1d14);box-shadow:inset 4px 0 0 var(--acc)}
+#list li .num{cursor:pointer}
 @media(prefers-reduced-motion:no-preference){#msg{transition:color .2s}}
 </style>
 </head>
@@ -77,6 +89,22 @@ li button{grid-row:1/3;grid-column:2;align-self:center;height:40px;padding:0 12p
     </form>
   </div>
 
+  <div class="card" id="goodsCard" hidden>
+    <p class="gtitle">Товар в посылке <b id="gbox"></b> · <span id="gsum"></span></p>
+    <label class="shot sec" for="gfile">
+      Сфотографировать ШК товара
+      <small>каждый снимок +1 шт; одинаковый товар снимайте столько раз, сколько штук</small>
+    </label>
+    <input id="gfile" type="file" accept="image/*" capture="environment">
+    <div id="gmsg" role="status" aria-live="polite" style="margin-top:10px;min-height:22px"></div>
+    <div id="gpick" class="pick"></div>
+    <form id="gform" class="row">
+      <input id="gmanual" type="text" inputmode="numeric" placeholder="ШК товара вручную" autocomplete="off">
+      <button type="submit">+ ШК</button>
+    </form>
+    <ol class="goods" id="goods"></ol>
+  </div>
+
   <div class="head">
     <h2>Отсканировано</h2>
     <span class="count" id="count">0</span>
@@ -84,7 +112,7 @@ li button{grid-row:1/3;grid-column:2;align-self:center;height:40px;padding:0 12p
   <div class="card" style="padding:0">
     <ol id="list"></ol>
   </div>
-  <p class="note">Список хранится в этом телефоне, пока его не очистить. В конце обхода скачайте файл или скопируйте список и перешлите его.</p>
+  <p class="note">Нажмите на номер посылки, чтобы досканировать в неё товар. Список хранится в этом телефоне, пока его не очистить. В конце обхода скачайте файл или скопируйте список и перешлите его.</p>
 </main>
 
 <div class="bar"><div class="row" style="margin-top:0">
@@ -103,6 +131,16 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">"
 let items = [];
 try { items = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { items = []; }
 try { $("place").value = localStorage.getItem(KEY + "-place") || ""; } catch (e) {}
+// Товар в посылке: goods = [{bc, qty, source}]; у списков, сохранённых до 09.12.2026, поля нет
+items.forEach(i => { if (!Array.isArray(i.goods)) i.goods = []; });
+const keyOf = i => i.num + "-" + (i.seat || "");
+let activeKey = "";
+try { activeKey = localStorage.getItem(KEY + "-active") || ""; } catch (e) {}
+const active = () => items.find(i => keyOf(i) === activeKey);
+function setActive(item) {
+  activeKey = item ? keyOf(item) : "";
+  try { localStorage.setItem(KEY + "-active", activeKey); } catch (e) {}
+}
 
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch (e) {} };
 const stamp = d => d.toLocaleString("ru-RU", {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit", second:"2-digit"});
@@ -126,19 +164,52 @@ function add(raw, source) {
   const dup = items.find(i => i.num === k.num && i.seat === k.seat);
   const label = labelOf(k);
   if (dup) { say(`${label} уже в списке (${dup.time})`, "bad"); if (navigator.vibrate) navigator.vibrate([80, 60, 80]); return false; }
-  items.unshift({num: k.num, seat: k.seat, kind: k.kind, raw: String(raw), place: $("place").value.trim(), time: stamp(new Date()), source});
+  items.unshift({num: k.num, seat: k.seat, kind: k.kind, raw: String(raw), place: $("place").value.trim(), time: stamp(new Date()), source, goods: []});
+  setActive(items[0]);
   save(); render();
-  say(`Добавлен ${k.kind === "ФО" ? "номер ФО " : ""}${label}`, "ok"); if (navigator.vibrate) navigator.vibrate(60);
+  say(`Добавлен ${k.kind === "ФО" ? "номер ФО " : ""}${label}. Теперь снимите ШК товара в ней`, "ok"); if (navigator.vibrate) navigator.vibrate(60);
   return true;
 }
+
+const pieces = i => i.goods.reduce((s, g) => s + g.qty, 0);
+const goodsNote = i => i.goods.length ? `товар: ${pieces(i)} шт` : "товар не сканирован";
 
 function render() {
   $("count").textContent = items.length;
   $("list").innerHTML = items.length ? items.map((i, n) => `
-    <li><span class="num">${esc(i.num)}${i.seat ? "-" + esc(i.seat) : ""}</span>
-      <span class="meta">${i.kind === "ФО" ? "номер ФО · " : ""}${esc(i.time)}${i.place ? " · " + esc(i.place) : ""}${i.source === "вручную" ? " · вручную" : ""}</span>
+    <li class="${keyOf(i) === activeKey ? "act" : ""}"><span class="num" data-a="${n}" role="button" tabindex="0">${esc(i.num)}${i.seat ? "-" + esc(i.seat) : ""}</span>
+      <span class="meta">${i.kind === "ФО" ? "номер ФО · " : ""}${esc(i.time)}${i.place ? " · " + esc(i.place) : ""}${i.source === "вручную" ? " · вручную" : ""} · ${goodsNote(i)}</span>
       <button type="button" data-n="${n}" aria-label="Удалить ${esc(i.num)}">Удалить</button></li>`).join("")
     : `<li class="empty">Пока пусто</li>`;
+  renderGoods();
+}
+
+function renderGoods() {
+  const box = active();
+  $("goodsCard").hidden = !box;
+  if (!box) return;
+  $("gbox").textContent = labelOf(box);
+  $("gsum").textContent = box.goods.length ? `${pieces(box)} шт, ШК: ${box.goods.length}` : "товар ещё не сканирован";
+  $("goods").innerHTML = box.goods.map((g, n) => `
+    <li><span class="bc">${esc(g.bc)}${g.source === "вручную" ? ' <small class="meta">вручную</small>' : ""}</span>
+      <button type="button" data-g="${n}" data-d="-1" aria-label="Минус одна штука ${esc(g.bc)}">−</button>
+      <span class="q">${g.qty}</span>
+      <button type="button" data-g="${n}" data-d="1" aria-label="Плюс одна штука ${esc(g.bc)}">+</button></li>`).join("");
+}
+
+function gsay(text, kind) { const m = $("gmsg"); m.textContent = text; m.style.color = kind === "ok" ? "var(--ok)" : kind === "bad" ? "var(--bad)" : ""; }
+
+// ШК товара: повторный скан того же ШК — плюс одна штука
+function addGood(raw, source) {
+  const box = active();
+  const bc = String(raw).replace(/\s+/g, "");
+  if (!box) { gsay("Сначала снимите этикетку посылки", "bad"); return false; }
+  if (!/^[0-9A-Za-z-]{4,}$/.test(bc)) { gsay(`«${raw}» не похоже на ШК товара`, "bad"); return false; }
+  const g = box.goods.find(x => x.bc === bc);
+  if (g) g.qty += 1; else box.goods.push({bc, qty: 1, source});
+  save(); render();
+  gsay(`${bc}: ${g ? g.qty : 1} шт в посылке ${labelOf(box)}`, "ok"); if (navigator.vibrate) navigator.vibrate(60);
+  return true;
 }
 
 // Распознавание: zxing-cpp по фото в нескольких масштабах — мятая термоэтикетка читается
@@ -168,20 +239,28 @@ function scaled(img, side) {
   return c;
 }
 
-const hasKaspi = set => [...set].some(v => parseKaspi(v)?.kind === "Каспи");
+const hasKaspi = list => list.some(r => parseKaspi(r.text)?.kind === "Каспи");
+// ШК товара — EAN/UPC; Code128 и прочее берём, только если это не номер посылки и не ссылка
+const RETAIL = /^(EAN|UPC)/i;
+const productCodes = list => {
+  const retail = list.filter(r => RETAIL.test(r.format)).map(r => r.text);
+  if (retail.length) return [...new Set(retail)];
+  return [...new Set(list.filter(r => !/QR/i.test(r.format) && !parseKaspi(r.text) && !/^https?:/i.test(r.text)).map(r => r.text))];
+};
 
-async function decodeAll(img) {
-  const found = new Set();
+// Распознаёт фото в нескольких масштабах до первого подходящего кода; возвращает [{text, format}]
+async function decodeAll(img, enough) {
+  const found = new Map();
   if (!window.ZXingWASM) throw new Error("engine");
   for (const side of SIDES) {
     const c = scaled(img, side);
     try {
       const res = await ZXingWASM.readBarcodes(c.getContext("2d").getImageData(0, 0, c.width, c.height), {tryHarder: true, maxNumberOfSymbols: 10});
-      res.forEach(r => r.text && found.add(r.text));
+      res.forEach(r => r.text && found.set(r.text, {text: r.text, format: r.format || ""}));
     } catch (e) {}
-    if (hasKaspi(found)) break;
+    if (enough([...found.values()])) break;
   }
-  return [...found];
+  return [...found.values()];
 }
 
 $("file").addEventListener("change", async e => {
@@ -190,7 +269,7 @@ $("file").addEventListener("change", async e => {
   if (!file) return;
   say("Ищу штрихкод…");
   try {
-    const values = await decodeAll(await loadImage(file));
+    const values = (await decodeAll(await loadImage(file), hasKaspi)).map(r => r.text);
     const codes = values.map(parseKaspi).filter(Boolean);
     const kaspi = [...new Set(codes.filter(k => k.kind === "Каспи").map(labelOf))];
     const fo = [...new Set(codes.filter(k => k.kind === "ФО").map(labelOf))];
@@ -211,30 +290,69 @@ $("pick").addEventListener("click", e => { const b = e.target.closest("button");
 $("mform").addEventListener("submit", e => { e.preventDefault(); if (add($("manual").value, "вручную")) $("manual").value = ""; });
 $("place").addEventListener("input", () => { try { localStorage.setItem(KEY + "-place", $("place").value); } catch (e) {} });
 $("list").addEventListener("click", e => {
+  const a = e.target.closest("[data-a]");
+  if (a) { setActive(items[+a.dataset.a]); render(); gsay(""); $("goodsCard").scrollIntoView({behavior: "smooth", block: "start"}); return; }
   const b = e.target.closest("button[data-n]"); if (!b) return;
   const i = items[+b.dataset.n];
-  if (b.dataset.sure) { items.splice(+b.dataset.n, 1); save(); render(); say(`Удалён ${i.num}`); }
+  if (b.dataset.sure) {
+    items.splice(+b.dataset.n, 1);
+    if (keyOf(i) === activeKey) setActive(null);
+    save(); render(); say(`Удалён ${i.num}`);
+  }
   else { b.dataset.sure = "1"; b.textContent = "Точно?"; }
+});
+$("list").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.dataset.a) { e.preventDefault(); e.target.click(); } });
+
+$("gfile").addEventListener("change", async e => {
+  const file = e.target.files[0]; e.target.value = "";
+  $("gpick").innerHTML = "";
+  if (!file) return;
+  gsay("Ищу штрихкод товара…");
+  try {
+    const found = await decodeAll(await loadImage(file), list => list.some(r => RETAIL.test(r.format)));
+    const codes = productCodes(found);
+    if (codes.length === 1) { addGood(codes[0], "фото"); return; }
+    if (codes.length > 1) {
+      gsay("На фото несколько штрихкодов — выберите ШК товара:");
+      $("gpick").innerHTML = codes.map(v => `<button type="button" data-v="${esc(v)}">${esc(v)}</button>`).join("");
+      return;
+    }
+    gsay(found.length ? `ШК товара не найден, прочитано: ${found.map(r => r.text).join(", ")}` : "Штрихкод не прочитан. Снимите ближе и ровнее или введите ШК вручную.", "bad");
+  } catch (err) { gsay(err.message === "engine" ? "Распознавание не загрузилось — введите ШК вручную." : "Не удалось открыть фото. Попробуйте ещё раз.", "bad"); }
+});
+$("gpick").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { addGood(b.dataset.v, "фото"); $("gpick").innerHTML = ""; } });
+$("gform").addEventListener("submit", e => { e.preventDefault(); if (addGood($("gmanual").value, "вручную")) $("gmanual").value = ""; });
+$("goods").addEventListener("click", e => {
+  const b = e.target.closest("button[data-g]"); const box = active(); if (!b || !box) return;
+  const g = box.goods[+b.dataset.g];
+  g.qty += +b.dataset.d;
+  if (g.qty <= 0) { box.goods.splice(+b.dataset.g, 1); gsay(`${g.bc} убран из посылки`); }
+  else gsay(`${g.bc}: ${g.qty} шт`);
+  save(); render();
 });
 
 // Выгрузка: CSV с «;» и BOM открывается русским Excel без мастера импорта
-const COLS = ["Номер", "Вид номера", "Место коробки", "Место на складе", "Время", "Как добавлен", "Прочитано"];
-const rows = () => items.slice().reverse().map(i => [i.num, i.kind || "Каспи", i.seat, i.place, i.time, i.source, i.raw]);
-// Номер пишется как ="1103564231": иначе Excel показывает его числом 1,1E+09
-const asText = (v, i) => (i === 0 || i === 6) && /^\d{5,}/.test(String(v)) ? `="${v}"` : v;
+// Строка на пару «посылка + ШК товара»; посылка без товара — одна строка с пустым ШК
+const COLS = ["Номер", "Вид номера", "Место коробки", "Место на складе", "Время", "Как добавлен", "Прочитано", "ШК товара", "Кол-во товара", "ШК товара как добавлен"];
+const rows = () => items.slice().reverse().flatMap(i => {
+  const head = [i.num, i.kind || "Каспи", i.seat, i.place, i.time, i.source, i.raw];
+  return i.goods.length ? i.goods.map(g => [...head, g.bc, g.qty, g.source]) : [[...head, "", "", ""]];
+});
+// Номер и ШК пишутся как ="1103564231": иначе Excel показывает их числом 1,1E+09
+const asText = (v, i) => (i === 0 || i === 6 || i === 7) && /^\d{5,}/.test(String(v)) ? `="${v}"` : v;
 const csv = () => "﻿" + [COLS, ...rows().map(r => r.map(asText))].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(";")).join("\r\n");
 const tsv = () => [COLS, ...rows()].map(r => r.join("\t")).join("\n");
 
 $("copy").addEventListener("click", async () => {
   if (!items.length) { say("Список пуст", "bad"); return; }
-  try { await navigator.clipboard.writeText(tsv()); say(`Скопировано ${items.length} строк — вставьте в Excel или заметку`, "ok"); }
+  try { await navigator.clipboard.writeText(tsv()); say(`Скопировано: посылок ${items.length} — вставьте в Excel или заметку`, "ok"); }
   catch (e) { say("Копирование запрещено браузером — используйте «Скачать для Excel»", "bad"); }
 });
 $("clear").addEventListener("click", e => {
   const b = e.currentTarget;
   if (!items.length) return;
   if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "Стереть всё?"; setTimeout(() => { delete b.dataset.sure; b.textContent = "Очистить"; }, 4000); return; }
-  items = []; save(); render(); delete b.dataset.sure; b.textContent = "Очистить"; say("Список очищен");
+  items = []; setActive(null); save(); render(); delete b.dataset.sure; b.textContent = "Очистить"; say("Список очищен");
 });
 
 render();
