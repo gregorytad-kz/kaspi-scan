@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сканер посылок Каспи</title>
+<meta name="claude:search" content="Складской сканер для телефона: сотрудник фотографирует этикетку посылки, страница находит на фото номер заказа из 10 цифр и добавляет его в список с отметкой места. Список можно скачать файлом CSV для Excel или скопировать. Похож на инвентаризационный сканер штрихкодов.">
+<style>
+/* VOICE: рабочий инструмент склада — коротко, крупно, без украшений
+   IDEA: планшет кладовщика с листом пересчёта
+   PICTURE: большая кнопка съёмки и сам список — это и есть картинка
+   COLOUR and TYPE: белый лист, тёмные чернила, сигнальный оранжевый; Inter
+   LAYOUT: одна колонка под палец, кнопка сверху, список ниже */
+:root{color-scheme:light dark;--bg:light-dark(#f3f2ef,#121316);--card:light-dark(#fff,#1c1d22);--ink:light-dark(#16171a,#ececef);--mute:light-dark(#63666e,#9a9da6);--line:light-dark(#e1e0dc,#2c2e35);--acc:#ff6a13;--acc-ink:#fff;--ok:light-dark(#0f7a3d,#5fd38f);--bad:light-dark(#b42318,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:640px;margin:0 auto;padding:18px 16px 120px}
+h1{font-size:24px;line-height:1.15;margin:4px 0 2px}
+.sub{color:var(--mute);font-size:14px;margin:0 0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.shot{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:100%;min-height:150px;border:0;border-radius:14px;background:var(--acc);color:var(--acc-ink);font-family:inherit;font-size:21px;font-weight:600;line-height:1.2;cursor:pointer}
+.shot small{font-weight:400;font-size:14px;opacity:.9}
+.shot:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+#file{position:absolute;width:1px;height:1px;opacity:0}
+.row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.row>input{flex:1 1 180px}
+label{display:block;font-size:13px;color:var(--mute);margin:12px 0 4px}
+input[type=text],input[type=search]{width:100%;height:46px;font-family:inherit;font-size:16px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+button{height:46px;padding:0 16px;font-family:inherit;font-size:15px;font-weight:600;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.main{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#msg{margin-top:12px;min-height:24px;font-size:15px}
+#msg.ok{color:var(--ok)}#msg.bad{color:var(--bad)}
+.eng{font-size:13px;color:var(--mute);margin-top:8px}.eng.ok{color:var(--ok)}.eng.bad{color:var(--bad)}
+.pick{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.pick button{font-variant-numeric:tabular-nums}
+.head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:22px 0 8px}
+.head h2{font-size:18px;margin:0}
+.count{font-size:32px;font-weight:700;font-variant-numeric:tabular-nums}
+ol{list-style:none;margin:0;padding:0}
+li{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:10px 12px;border-top:1px solid var(--line)}
+li:first-child{border-top:0}
+.num{font-size:18px;font-weight:600;line-height:1.3;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.meta{grid-column:1;color:var(--mute);font-size:13px}
+li button{grid-row:1/3;grid-column:2;align-self:center;height:40px;padding:0 12px;font-weight:400}
+.empty{color:var(--mute);padding:18px 12px;text-align:center}
+.bar{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
+.bar .row{max-width:640px;margin:0 auto}
+.bar button{flex:1 1 120px}
+.note{font-size:13px;color:var(--mute);margin-top:10px}
+@media(prefers-reduced-motion:no-preference){#msg{transition:color .2s}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Сканер посылок Каспи</h1>
+  <p class="sub">Сфотографируйте этикетку посылки, и номер Каспи из 10 цифр попадёт в список.</p>
+
+  <div class="card">
+    <label for="place" style="margin-top:0">Место на складе (подставляется к каждой посылке)</label>
+    <input id="place" type="text" placeholder="например: стеллаж 12, пол у ворот 19" autocomplete="off">
+
+    <label class="shot" for="file" style="margin-top:12px">
+      Сфотографировать этикетку
+      <small>штрихкод в кадре, ровно и без бликов</small>
+    </label>
+    <input id="file" type="file" accept="image/*" capture="environment">
+
+    <div id="engine" class="eng">Загружаю распознавание…</div>
+    <div id="msg" role="status" aria-live="polite"></div>
+    <div id="pick" class="pick"></div>
+
+    <label for="manual">Штрихкод не читается — введите номер вручную</label>
+    <form id="mform" class="row">
+      <input id="manual" type="text" inputmode="numeric" placeholder="10 цифр с этикетки" autocomplete="off">
+      <button class="main" type="submit">Добавить</button>
+    </form>
+  </div>
+
+  <div class="head">
+    <h2>Отсканировано</h2>
+    <span class="count" id="count">0</span>
+  </div>
+  <div class="card" style="padding:0">
+    <ol id="list"></ol>
+  </div>
+  <p class="note">Список хранится в этом телефоне, пока его не очистить. В конце обхода скачайте файл или скопируйте список и перешлите его.</p>
+</main>
+
+<div class="bar"><div class="row" style="margin-top:0">
+  <button class="main" id="dl" type="button" hidden>Скачать для Excel</button>
+  <button id="copy" type="button">Копировать</button>
+  <button id="clear" type="button">Очистить</button>
+</div></div>
+
+<!-- Движок распознавания zxing-cpp (пакет zxing-wasm 2.2.0); файл .wasm движок берёт с того же CDN -->
+<script src="https://cdn.jsdelivr.net/npm/zxing-wasm@2.2.0/dist/iife/reader/index.js"></script>
+<script>
+{
+const KEY = "kaspi-scan-v1";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let items = [];
+try { items = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { items = []; }
+try { $("place").value = localStorage.getItem(KEY + "-place") || ""; } catch (e) {}
+
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch (e) {} };
+const stamp = d => d.toLocaleString("ru-RU", {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit", second:"2-digit"});
+
+// Номер Каспи — 10 цифр; суффикс «-1» на этикетке Заммлера — номер места.
+// Если номера Каспи на этикетке нет, годится номер ФО — ровно 8 цифр (по нему посылка тоже ищется в WMS)
+function parseKaspi(raw) {
+  const s = String(raw).replace(/\s+/g, "");
+  const m = s.match(/(?:^|\D)(\d{10})(?:-(\d{1,3}))?(?!\d)/);
+  if (m) return {num: m[1], seat: m[2] || "", kind: "Каспи"};
+  const f = s.match(/^\D{0,3}(\d{8})$/);
+  return f ? {num: f[1], seat: "", kind: "ФО"} : null;
+}
+const labelOf = k => k.num + (k.seat ? "-" + k.seat : "");
+
+function say(text, kind) { const m = $("msg"); m.textContent = text; m.className = kind || ""; }
+
+function add(raw, source) {
+  const k = parseKaspi(raw);
+  if (!k) { say(`«${raw}» — не номер Каспи (10 цифр) и не номер ФО (8 цифр)`, "bad"); return false; }
+  const dup = items.find(i => i.num === k.num && i.seat === k.seat);
+  const label = labelOf(k);
+  if (dup) { say(`${label} уже в списке (${dup.time})`, "bad"); if (navigator.vibrate) navigator.vibrate([80, 60, 80]); return false; }
+  items.unshift({num: k.num, seat: k.seat, kind: k.kind, raw: String(raw), place: $("place").value.trim(), time: stamp(new Date()), source});
+  save(); render();
+  say(`Добавлен ${k.kind === "ФО" ? "номер ФО " : ""}${label}`, "ok"); if (navigator.vibrate) navigator.vibrate(60);
+  return true;
+}
+
+function render() {
+  $("count").textContent = items.length;
+  $("list").innerHTML = items.length ? items.map((i, n) => `
+    <li><span class="num">${esc(i.num)}${i.seat ? "-" + esc(i.seat) : ""}</span>
+      <span class="meta">${i.kind === "ФО" ? "номер ФО · " : ""}${esc(i.time)}${i.place ? " · " + esc(i.place) : ""}${i.source === "вручную" ? " · вручную" : ""}</span>
+      <button type="button" data-n="${n}" aria-label="Удалить ${esc(i.num)}">Удалить</button></li>`).join("")
+    : `<li class="empty">Пока пусто</li>`;
+}
+
+// Распознавание: zxing-cpp по фото в нескольких масштабах — мятая термоэтикетка читается
+// на одном масштабе и не читается на другом (проверено на фото 09.12.2026)
+if (window.ZXingWASM) {
+  const WASM = "https://cdn.jsdelivr.net/npm/zxing-wasm@2.2.0/dist/reader/zxing_reader.wasm";
+  try {
+    Promise.resolve(ZXingWASM.prepareZXingModule({overrides: {locateFile: (p, prefix) => p.endsWith(".wasm") ? WASM : prefix + p}, fireImmediately: true}))
+      .then(() => { $("engine").textContent = "Распознавание готово"; $("engine").className = "eng ok"; })
+      .catch(() => { $("engine").textContent = "Распознавание не загрузилось — номера вводите вручную"; $("engine").className = "eng bad"; });
+  } catch (e) {}
+} else { $("engine").textContent = "Распознавание не загрузилось — номера вводите вручную"; $("engine").className = "eng bad"; }
+const SIDES = [1400, 1000, 2000, 700, 4096];
+
+async function loadImage(file) {
+  const url = URL.createObjectURL(file);
+  try { const img = new Image(); img.src = url; await img.decode(); return img; }
+  finally { URL.revokeObjectURL(url); }
+}
+
+function scaled(img, side) {
+  const s = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement("canvas");
+  c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+  const g = c.getContext("2d", {willReadFrequently: true});
+  g.drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+
+const hasKaspi = set => [...set].some(v => parseKaspi(v)?.kind === "Каспи");
+
+async function decodeAll(img) {
+  const found = new Set();
+  if (!window.ZXingWASM) throw new Error("engine");
+  for (const side of SIDES) {
+    const c = scaled(img, side);
+    try {
+      const res = await ZXingWASM.readBarcodes(c.getContext("2d").getImageData(0, 0, c.width, c.height), {tryHarder: true, maxNumberOfSymbols: 10});
+      res.forEach(r => r.text && found.add(r.text));
+    } catch (e) {}
+    if (hasKaspi(found)) break;
+  }
+  return [...found];
+}
+
+$("file").addEventListener("change", async e => {
+  const file = e.target.files[0]; e.target.value = "";
+  $("pick").innerHTML = "";
+  if (!file) return;
+  say("Ищу штрихкод…");
+  try {
+    const values = await decodeAll(await loadImage(file));
+    const codes = values.map(parseKaspi).filter(Boolean);
+    const kaspi = [...new Set(codes.filter(k => k.kind === "Каспи").map(labelOf))];
+    const fo = [...new Set(codes.filter(k => k.kind === "ФО").map(labelOf))];
+    if (kaspi.length === 1) { add(kaspi[0], "фото"); return; }
+    if (kaspi.length > 1 || fo.length) {
+      const opts = kaspi.length ? kaspi : fo;
+      say(kaspi.length ? "На фото несколько номеров из 10 цифр — выберите номер Каспи:" : "Номер Каспи не прочитан. Добавить номер ФО? Или снимите ближе штрихкод с номером Каспи.");
+      $("pick").innerHTML = opts.map(v => `<button type="button" data-v="${esc(v)}">${kaspi.length ? "" : "ФО "}${esc(v)}</button>`).join("");
+      return;
+    }
+    say(values.length ? `Номера Каспи нет, прочитано: ${values.join(", ")}. Снимите ближе или введите вручную.` : "Штрихкод не прочитан. Снимите ближе и ровнее или введите номер вручную.", "bad");
+  } catch (err) { say(err.message === "engine" ? "Распознавание не загрузилось — обновите страницу или введите номер вручную." : "Не удалось открыть фото. Попробуйте ещё раз.", "bad"); }
+});
+
+$("pick").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { add(b.dataset.v, "фото"); $("pick").innerHTML = ""; } });
+$("mform").addEventListener("submit", e => { e.preventDefault(); if (add($("manual").value, "вручную")) $("manual").value = ""; });
+$("place").addEventListener("input", () => { try { localStorage.setItem(KEY + "-place", $("place").value); } catch (e) {} });
+$("list").addEventListener("click", e => {
+  const b = e.target.closest("button[data-n]"); if (!b) return;
+  const i = items[+b.dataset.n];
+  if (b.dataset.sure) { items.splice(+b.dataset.n, 1); save(); render(); say(`Удалён ${i.num}`); }
+  else { b.dataset.sure = "1"; b.textContent = "Точно?"; }
+});
+
+// Выгрузка: CSV с «;» и BOM открывается русским Excel без мастера импорта
+const COLS = ["Номер", "Вид номера", "Место коробки", "Место на складе", "Время", "Как добавлен", "Прочитано"];
+const rows = () => items.slice().reverse().map(i => [i.num, i.kind || "Каспи", i.seat, i.place, i.time, i.source, i.raw]);
+const csv = () => "﻿" + [COLS, ...rows()].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(";")).join("\r\n");
+const tsv = () => [COLS, ...rows()].map(r => r.join("\t")).join("\n");
+
+$("copy").addEventListener("click", async () => {
+  if (!items.length) { say("Список пуст", "bad"); return; }
+  try { await navigator.clipboard.writeText(tsv()); say(`Скопировано ${items.length} строк — вставьте в Excel или заметку`, "ok"); }
+  catch (e) { say("Копирование запрещено браузером — используйте «Скачать для Excel»", "bad"); }
+});
+$("clear").addEventListener("click", e => {
+  const b = e.currentTarget;
+  if (!items.length) return;
+  if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "Стереть всё?"; setTimeout(() => { delete b.dataset.sure; b.textContent = "Очистить"; }, 4000); return; }
+  items = []; save(); render(); delete b.dataset.sure; b.textContent = "Очистить"; say("Список очищен");
+});
+
+render();
+// Скачивание: в артефакте — через downloads, в обычном браузере телефона — ссылкой на файл
+const fileName = () => { const d = new Date(), p = n => String(n).padStart(2, "0"); return `kaspi_scan_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.csv`; };
+function saveLocal() {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv()], {type: "text/csv;charset=utf-8"}));
+  a.download = fileName(); document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  say("Файл сохранён в «Загрузки»", "ok");
+}
+(async () => {
+  const dl = window.claude ? await window.claude.use("downloads") : null;
+  if (window.claude && !dl) return;
+  $("dl").hidden = false;
+  $("dl").addEventListener("click", async () => {
+    if (!items.length) { say("Список пуст", "bad"); return; }
+    if (!dl) { saveLocal(); return; }
+    try { await dl.save({filename: fileName(), data: csv()}); say("Файл сохранён", "ok"); }
+    catch (e) { say("Файл не сохранён — используйте «Копировать»", "bad"); }
+  });
+})();
+}
+</script>
+</body>
