@@ -54,7 +54,7 @@ li button{grid-row:1/3;grid-column:2;align-self:center;height:40px;padding:0 12p
 <body>
 <main>
   <h1>Сканер посылок Каспи</h1>
-  <p class="sub">Сфотографируйте этикетку посылки, и номер Каспи из 10 цифр попадёт в список.</p>
+  <p class="sub">Сфотографируйте этикетку посылки, и номер Каспи (9–10 цифр) попадёт в список.</p>
 
   <div class="card">
     <label for="place" style="margin-top:0">Место на складе (подставляется к каждой посылке)</label>
@@ -72,7 +72,7 @@ li button{grid-row:1/3;grid-column:2;align-self:center;height:40px;padding:0 12p
 
     <label for="manual">Штрихкод не читается — введите номер вручную</label>
     <form id="mform" class="row">
-      <input id="manual" type="text" inputmode="numeric" placeholder="10 цифр с этикетки" autocomplete="off">
+      <input id="manual" type="text" inputmode="numeric" placeholder="номер Каспи или ФО" autocomplete="off">
       <button class="main" type="submit">Добавить</button>
     </form>
   </div>
@@ -107,13 +107,13 @@ try { $("place").value = localStorage.getItem(KEY + "-place") || ""; } catch (e)
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch (e) {} };
 const stamp = d => d.toLocaleString("ru-RU", {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit", second:"2-digit"});
 
-// Номер Каспи — 10 цифр; суффикс «-1» на этикетке Заммлера — номер места.
-// Если номера Каспи на этикетке нет, годится номер ФО — ровно 8 цифр (по нему посылка тоже ищется в WMS)
+// Номер Каспи — 10 цифр, у старых заказов 9 («416319984-1»); суффикс «-1» — номер места.
+// Если номера Каспи на этикетке нет, годится номер ФО — 8 цифр, в QR бывает с хвостом «_2_2» (по нему посылка тоже ищется в WMS)
 function parseKaspi(raw) {
   const s = String(raw).replace(/\s+/g, "");
-  const m = s.match(/(?:^|\D)(\d{10})(?:-(\d{1,3}))?(?!\d)/);
+  const m = s.match(/(?:^|\D)(\d{9,10})(?:-(\d{1,3}))?(?!\d)/);
   if (m) return {num: m[1], seat: m[2] || "", kind: "Каспи"};
-  const f = s.match(/^\D{0,3}(\d{8})$/);
+  const f = s.match(/^\D{0,3}(\d{8})(?:_\d{1,3})*\D{0,2}$/);
   return f ? {num: f[1], seat: "", kind: "ФО"} : null;
 }
 const labelOf = k => k.num + (k.seat ? "-" + k.seat : "");
@@ -122,7 +122,7 @@ function say(text, kind) { const m = $("msg"); m.textContent = text; m.className
 
 function add(raw, source) {
   const k = parseKaspi(raw);
-  if (!k) { say(`«${raw}» — не номер Каспи (10 цифр) и не номер ФО (8 цифр)`, "bad"); return false; }
+  if (!k) { say(`«${raw}» — не номер Каспи (9–10 цифр) и не номер ФО (8 цифр)`, "bad"); return false; }
   const dup = items.find(i => i.num === k.num && i.seat === k.seat);
   const label = labelOf(k);
   if (dup) { say(`${label} уже в списке (${dup.time})`, "bad"); if (navigator.vibrate) navigator.vibrate([80, 60, 80]); return false; }
@@ -195,13 +195,15 @@ $("file").addEventListener("change", async e => {
     const kaspi = [...new Set(codes.filter(k => k.kind === "Каспи").map(labelOf))];
     const fo = [...new Set(codes.filter(k => k.kind === "ФО").map(labelOf))];
     if (kaspi.length === 1) { add(kaspi[0], "фото"); return; }
+    // Штрихкод номера Каспи на контрольном листе часто бледный, а QR с номером ФО читается — берём ФО сразу
+    if (!kaspi.length && fo.length === 1) { add(fo[0], "фото"); return; }
     if (kaspi.length > 1 || fo.length) {
       const opts = kaspi.length ? kaspi : fo;
-      say(kaspi.length ? "На фото несколько номеров из 10 цифр — выберите номер Каспи:" : "Номер Каспи не прочитан. Добавить номер ФО? Или снимите ближе штрихкод с номером Каспи.");
+      say(kaspi.length ? "На фото несколько номеров Каспи — выберите нужный:" : "Номер Каспи не прочитан. Добавить номер ФО? Или снимите ближе штрихкод с номером Каспи.");
       $("pick").innerHTML = opts.map(v => `<button type="button" data-v="${esc(v)}">${kaspi.length ? "" : "ФО "}${esc(v)}</button>`).join("");
       return;
     }
-    say(values.length ? `Номера Каспи нет, прочитано: ${values.join(", ")}. Снимите ближе или введите вручную.` : "Штрихкод не прочитан. Снимите ближе и ровнее или введите номер вручную.", "bad");
+    say(values.length ? `Номера Каспи и ФО нет, прочитано: ${values.join(", ")}. Снимите ближе или введите вручную.` : "Штрихкод не прочитан. Снимите ближе и ровнее или введите номер вручную.", "bad");
   } catch (err) { say(err.message === "engine" ? "Распознавание не загрузилось — обновите страницу или введите номер вручную." : "Не удалось открыть фото. Попробуйте ещё раз.", "bad"); }
 });
 
